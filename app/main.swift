@@ -38,6 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var timer: Timer?
     var token: (token: String, expiresAt: Date?)?
     var lastIconKey = ""
+    // Pilihan auto refresh user (detik, 0 = manual saja), disimpan di UserDefaults.
+    var baseInterval: TimeInterval = {
+        let v = UserDefaults.standard.object(forKey: "refreshInterval") as? Double
+        return v ?? Core.interval
+    }()
+    var intervalPopup = NSPopUpButton()
 
     // UI (dibuat saat window dibuka, dibuang saat ditutup)
     var window: NSWindow?
@@ -50,11 +56,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         buildMenu()
+        // Script statusLine Claude Code memberi tahu lewat notifikasi Darwin tiap menulis data baru (tanpa polling).
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(), { _, observer, _, _, _ in
+                guard let observer = observer else { return }
+                let me = Unmanaged<AppDelegate>.fromOpaque(observer).takeUnretainedValue()
+                DispatchQueue.main.async { _ = me.loadStatusline() }
+            }, "local.claude-usage.update" as CFString, nil, .deliverImmediately)
         updateIcon()
         refresh(manual: false)
         // Bangun dari tidur: tunggu jaringan naik sebentar lalu refresh.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self?.refresh(manual: false) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if self?.baseInterval != 0 { self?.refresh(manual: false) } }
         }
     }
 
@@ -75,8 +88,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         refresh(manual: false)
     }
 
+    /// Sumber utama: data yang didorong Claude Code lewat statusLine (realtime, tanpa menyentuh endpoint yang kena rate limit).
+    /// Return true kalau ada data segar (< 10 menit) dan sudah dipakai.
+    @discardableResult
+    func loadStatusline() -> Bool {
+        let path = NSHomeDirectory() + "/.claude/usage-latest.json"
+        guard let data = FileManager.default.contents(atPath: path), let r = Core.parseStatusline(data),
+              Date().timeIntervalSince(r.ts) < Core.statuslineFreshness else { return false }
+        let names = Set(r.limits.map { $0.name })
+        limits = r.limits + limits.filter { !names.contains($0.name) && $0.name != "Current session" && !$0.name.contains("all models") }
+        updatedAt = r.ts
+        error = nil
+        updateIcon()
+        render()
+        return true
+    }
+
     func refresh(manual: Bool) {
         if loading { return }
+        if loadStatusline() {                      // data segar dari Claude Code: tidak perlu menyentuh API
+            if baseInterval == 0 { timer?.invalidate(); timer = nil } else { schedule(baseInterval) }
+            return
+        }
         let now = Date()
         if now < backoffUntil {                   // masa backoff 429: jangan ketuk API
             schedule(backoffUntil.timeIntervalSince(now) + 1)
@@ -92,8 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func handle(_ res: APIResult) {
         switch res {
         case .ok(let l):
+            let changed = !limits.isEmpty && l.map { $0.used } != limits.map { $0.used }
             fails = 0; limits = l; updatedAt = Date(); error = nil
-            finish(Core.nextDelay(.api, fails: 0))
+            finish(Core.nextDelay(.api, fails: 0, active: changed, base: baseInterval == 0 ? Core.interval : baseInterval))
         case .rate(let ra):
             fails += 1
             let d = Core.nextDelay(.rate, fails: fails, retryAfter: ra)
@@ -115,7 +149,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func finish(_ delay: TimeInterval) {
         loading = false
-        schedule(delay)
+        if baseInterval == 0 && Date() >= backoffUntil { timer?.invalidate(); timer = nil }   // manual saja
+        else { schedule(delay) }
         updateIcon()
         render()
     }
@@ -269,7 +304,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         cardsStack.spacing = 10
         refreshButton = NSButton(title: "Refresh sekarang", target: self, action: #selector(refreshTapped))
         refreshButton.bezelStyle = .rounded
-        [statusLabel, errorLabel, cardsStack, refreshButton].forEach { root.addArrangedSubview($0) }
+        let optLabel = NSTextField(labelWithString: "Auto refresh:")
+        optLabel.textColor = .secondaryLabelColor
+        intervalPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        intervalPopup.addItems(withTitles: Core.intervalChoices.map { $0.label })
+        let idx = Core.intervalChoices.firstIndex { $0.seconds == baseInterval } ?? 2
+        intervalPopup.selectItem(at: idx)
+        intervalPopup.target = self
+        intervalPopup.action = #selector(intervalChanged)
+        let optRow = NSStackView(views: [optLabel, intervalPopup])
+        optRow.orientation = .horizontal
+        optRow.spacing = 8
+        [statusLabel, errorLabel, cardsStack, refreshButton, optRow].forEach { root.addArrangedSubview($0) }
         w.contentView = root
         w.center()
         window = w
@@ -324,6 +370,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: menu & event
 
     @objc func refreshTapped() { refresh(manual: true) }
+
+    @objc func intervalChanged() {
+        let secs = Core.intervalChoices[intervalPopup.indexOfSelectedItem].seconds
+        baseInterval = secs
+        UserDefaults.standard.set(secs, forKey: "refreshInterval")
+        if loading { return }                       // siklus yang sedang jalan akan menjadwalkan sendiri
+        if secs == 0 { timer?.invalidate(); timer = nil }
+        else if Date() >= backoffUntil { schedule(secs) }   // masa backoff 429 tidak dipotong
+    }
 
     func buildMenu() {
         let main = NSMenu()

@@ -50,17 +50,35 @@ for (a, b) in [("12am", "00:00"), ("12pm", "12:00"), ("3pm", "15:00"), ("10:30am
 }
 
 // --- jeda polling
-check(Core.nextDelay(.api, fails: 0) == 60, "interval 60 dtk")
+check(Core.nextDelay(.api, fails: 0) == 180, "interval normal 180 dtk")
+check(Core.nextDelay(.api, fails: 0, active: true) == 120, "interval aktif 120 dtk")
+check(Core.nextDelay(.api, fails: 0, active: true) < Core.nextDelay(.api, fails: 0), "aktif lebih rapat dari normal")
 check([1, 2, 3, 4].map { Core.nextDelay(.rate, fails: $0) } == [120, 240, 480, 900], "backoff eksponensial")
 check(Core.nextDelay(.rate, fails: 50) == 900, "batas backoff")
 check(Core.nextDelay(.rate, fails: 1, retryAfter: 600) == 600, "Retry-After dihormati")
 check(Core.nextDelay(.cli, fails: 0) > Core.nextDelay(.api, fails: 0), "CLI lebih jarang")
+check(Core.nextDelay(.api, fails: 0, base: 600) == 600, "pilihan 10 menit dihormati")
+check(Core.nextDelay(.api, fails: 0, active: true, base: 600) == 120, "aktif mempercepat pilihan yang jarang")
+check(Core.nextDelay(.api, fails: 0, active: true, base: 60) == 60, "aktif tidak lebih rapat dari pilihan user")
+check(Core.intervalChoices.map { $0.seconds } == [60, 120, 180, 300, 600, 0], "daftar pilihan interval")
 
 // --- token
 let tk = Core.parseToken(#"{"claudeAiOauth":{"accessToken":"abc","expiresAt":1796367261331}}"#)
 check(tk?.token == "abc", "token terbaca")
 check(abs((tk?.expiresAt?.timeIntervalSince1970 ?? 0) - 1796367261.331) < 0.01, "expiresAt ms -> detik")
 check(Core.parseToken("{}") == nil && Core.parseToken("x") == nil, "token tidak ada")
+
+// --- statusline (rate_limits dari Claude Code)
+let sl = Core.parseStatusline(Data(#"{"ts":1796352374,"rate_limits":{"five_hour":{"used_percentage":40,"resets_at":1796355000},"seven_day":{"used_percentage":23.5,"resets_at":1796889600}}}"#.utf8), tz: jkt)
+check(sl?.limits.map { $0.name } == ["Current session", "Current week (all models)"], "nama kartu statusline")
+check(sl?.limits[0].used == 40 && sl?.limits[1].used == 24, "persen statusline dibulatkan: \(String(describing: sl?.limits.map { $0.used }))")
+check(sl?.limits[0].resets == "Dec 4 at 10:30 (WIB)", "reset five_hour dari epoch: \(sl?.limits[0].resets ?? "nil")")
+check(sl?.limits[1].resets == "Dec 10 at 15:00 (WIB)", "reset seven_day dari epoch: \(sl?.limits[1].resets ?? "nil")")
+check(sl?.ts == Date(timeIntervalSince1970: 1796352374), "ts data")
+check(Core.parseStatusline(Data(#"{"ts":1,"rate_limits":null}"#.utf8)) == nil, "rate_limits null -> nil")
+check(Core.parseStatusline(Data("bukan json".utf8)) == nil, "bukan JSON -> nil")
+let part = Core.parseStatusline(Data(#"{"ts":5,"rate_limits":{"seven_day":{"used_percentage":150}}}"#.utf8))
+check(part?.limits.count == 1 && part?.limits[0].used == 100 && part?.limits[0].resets == "", "satu window saja, clamp 100")
 
 print("\(total - failed)/\(total) lulus")
 exit(failed == 0 ? 0 : 1)

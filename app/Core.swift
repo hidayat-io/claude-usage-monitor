@@ -12,14 +12,24 @@ struct Limit: Equatable {
 enum FetchKind { case api, cli, rate }
 
 enum Core {
-    static let interval: TimeInterval = 60      // auto refresh jalur API
+    // Endpoint usage di-rate-limit Anthropic per akun (Retry-After selalu 0), jadi jangan terlalu rapat.
+    static let interval: TimeInterval = 180     // auto refresh jalur API, saat angka tidak berubah
+    static let activeInterval: TimeInterval = 120 // saat angka baru berubah (sedang dipakai)
     static let cliInterval: TimeInterval = 300  // kalau terpaksa lewat `claude -p /usage` (lambat)
     static let maxBackoff: TimeInterval = 900   // batas backoff saat 429
     static let minGap: TimeInterval = 10        // jarak minimum antar panggilan manual
+    static let statuslineFreshness: TimeInterval = 600 // data statusline dianggap segar selama 10 menit
 
-    static func nextDelay(_ kind: FetchKind, fails: Int, retryAfter: TimeInterval = 0) -> TimeInterval {
+    /// Pilihan auto refresh di window (detik). 0 = manual saja.
+    static let intervalChoices: [(label: String, seconds: TimeInterval)] = [
+        ("1 menit (rawan 429)", 60), ("2 menit", 120), ("3 menit", 180),
+        ("5 menit", 300), ("10 menit", 600), ("Manual saja", 0)]
+
+    /// `base` = pilihan user. Saat angka baru berubah (sedang dipakai) dipercepat, tapi tidak lebih rapat dari pilihan user.
+    static func nextDelay(_ kind: FetchKind, fails: Int, retryAfter: TimeInterval = 0, active: Bool = false,
+                          base: TimeInterval = interval) -> TimeInterval {
         switch kind {
-        case .api: return interval
+        case .api: return active ? min(base, activeInterval) : base
         case .cli: return cliInterval
         case .rate: return min(maxBackoff, max(retryAfter, 120 * pow(2, Double(max(fails - 1, 0)))))
         }
@@ -43,6 +53,10 @@ enum Core {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         guard let d0 = f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso) else { return "" }
+        return formatReset(d0, tz: tz)
+    }
+
+    static func formatReset(_ d0: Date, tz: TimeZone) -> String {
         let d = Date(timeIntervalSince1970: (d0.timeIntervalSince1970 / 60).rounded() * 60) // menit terdekat
         let a = DateFormatter(); a.locale = Locale(identifier: "en_US_POSIX"); a.timeZone = tz
         a.dateFormat = "MMM d 'at' HH:mm"
@@ -100,5 +114,20 @@ enum Core {
             return Date(timeIntervalSince1970: v > 1e12 ? v / 1000 : v)   // ms atau detik
         }
         return (t, exp)
+    }
+
+    /// ~/.claude/usage-latest.json (ditulis script statusLine Claude Code) -> kartu limit + waktu data.
+    /// nil kalau rate_limits tidak ada (mis. plan yang tidak dikirimi field itu).
+    static func parseStatusline(_ data: Data, tz: TimeZone = .current) -> (limits: [Limit], ts: Date)? {
+        guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let ts = (j["ts"] as? NSNumber)?.doubleValue,
+              let rl = j["rate_limits"] as? [String: Any] else { return nil }
+        var out: [Limit] = []
+        for (key, name) in [("five_hour", "Current session"), ("seven_day", "Current week (all models)")] {
+            guard let w = rl[key] as? [String: Any], let pct = (w["used_percentage"] as? NSNumber)?.doubleValue else { continue }
+            let resets = (w["resets_at"] as? NSNumber).map { formatReset(Date(timeIntervalSince1970: $0.doubleValue), tz: tz) } ?? ""
+            out.append(Limit(name: name, used: min(max(Int(pct.rounded()), 0), 100), resets: resets))
+        }
+        return out.isEmpty ? nil : (out, Date(timeIntervalSince1970: ts))
     }
 }

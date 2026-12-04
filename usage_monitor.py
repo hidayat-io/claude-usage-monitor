@@ -16,7 +16,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST, PORT = "127.0.0.1", 8765
-INTERVAL = 60           # detik, auto refresh jalur API (cepat)
+INTERVAL = 180          # detik, auto refresh jalur API (endpoint di-rate-limit Anthropic, jangan terlalu rapat)
 CLI_INTERVAL = 300      # detik, kalau terpaksa lewat `claude -p /usage` (lambat)
 MAX_BACKOFF = 900       # detik, batas backoff kalau kena 429
 MIN_GAP = 10            # detik, jarak minimum antar panggilan API (anti spam tombol)
