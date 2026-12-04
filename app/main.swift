@@ -227,6 +227,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
              : NSColor(red: 0.30, green: 0.88, blue: 0.52, alpha: 1)
     }
 
+    // Warna untuk window: mengikuti tema. Mode terang memakai nada lebih gelap supaya kontras di atas kartu abu-abu muda;
+    // mode gelap memakai nada cerah yang sama dengan ikon.
+    static func windowTint(_ used: Int) -> NSColor {
+        let (light, dark): (NSColor, NSColor) =
+            used >= 90 ? (NSColor(red: 0.78, green: 0.12, blue: 0.10, alpha: 1), NSColor(red: 1.00, green: 0.38, blue: 0.34, alpha: 1))
+          : used >= 70 ? (NSColor(red: 0.66, green: 0.40, blue: 0.00, alpha: 1), NSColor(red: 1.00, green: 0.78, blue: 0.10, alpha: 1))
+          : (NSColor(red: 0.05, green: 0.50, blue: 0.22, alpha: 1), NSColor(red: 0.30, green: 0.88, blue: 0.52, alpha: 1))
+        return NSColor(name: nil) { ap in
+            ap.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        }
+    }
+
     func updateIcon() {
         let s = limits.first { $0.name == "Current session" }?.used
         let w = limits.first { $0.name.contains("all models") }?.used
@@ -322,7 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func card(_ l: Limit) -> NSView {
-        let tint = Self.tint(l.used)
+        let tint = Self.windowTint(l.used)
         let box = NSStackView()
         box.orientation = .vertical
         box.alignment = .leading
