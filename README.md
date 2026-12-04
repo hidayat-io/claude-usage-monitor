@@ -7,6 +7,10 @@ Mau lihat detail? Klik ikonnya, window detail langsung muncul.
 > Tool komunitas, **bukan produk resmi Anthropic** dan tidak berafiliasi dengan Anthropic. Ia memakai endpoint
 > yang tidak didokumentasikan (lihat [Keterbatasan](#keterbatasan)), jadi bisa berhenti bekerja kapan saja.
 
+<p align="center">
+  <img src="docs/window.png" alt="Window detail Claude Usage: kartu Session 5 jam dan Weekly all models dengan progress bar dan jam reset" width="400">
+</p>
+
 ## Tampilan ikon
 
 Dua angka besar, tanpa label dan tanpa background. Keduanya adalah persen **terpakai**:
@@ -18,6 +22,10 @@ Dua angka besar, tanpa label dan tanpa background. Keduanya adalah persen **terp
 
 Warna angka: **hijau** di bawah 70%, **kuning** mulai 70%, **merah** mulai 90%.
 Saat data belum ada, ikon menampilkan `--`.
+
+<p align="center">
+  <img src="docs/icon-states.png" alt="Ikon Dock di latar terang dan gelap: 43 dan 21 (hijau), 75 dan 60 (kuning), 95 dan 100 (merah)" width="600">
+</p>
 
 ## Window detail
 
@@ -68,7 +76,9 @@ Lalu tambahkan ke `~/.claude/settings.json` (butuh `jq`, sudah ada di macOS terb
 
 Claude Code akan menjalankan script itu tiap ada respons baru dan mengirim JSON berisi `rate_limits`. Script menulis
 data ke `~/.claude/usage-latest.json` dan memberi tahu app lewat notifikasi Darwin (`notifyutil`), jadi ikon update
-seketika. Di status line Claude Code juga muncul ringkasan `5h NN% · 7d NN%`.
+seketika. Di status line Claude Code juga muncul ringkasan sesi itu, misalnya
+`Opus 5.5 · medium · 5h 43% reset 10:30 · 7d 21% reset Dec 10 15:00` (model, effort, lalu limit beserta jam reset).
+Model dan effort diambil dari input statusLine tiap sesi, jadi masing-masing terminal menampilkan miliknya sendiri.
 Beberapa sesi Claude Code bisa berjalan bersamaan dan menulis file yang sama, jadi script me-merge per window:
 yang `resets_at`-nya lebih baru menang, dan kalau sama, persen yang lebih tinggi menang. Sesi idle dengan angka lama
 tidak bisa menimpa angka yang lebih baru.
@@ -133,7 +143,7 @@ Logika inti (parsing respons API dan output CLI, format jam 24 jam, backoff, par
 cd app
 swiftc -warnings-as-errors Core.swift tests/main.swift -o /tmp/core_tests && /tmp/core_tests
 # semua lulus
-./statusline/test.sh   # test merge script statusLine
+./statusline/test.sh   # test script statusLine (merge antar sesi, format tampilan)
 ```
 
 ## Struktur
