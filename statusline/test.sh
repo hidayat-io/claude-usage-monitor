@@ -37,4 +37,14 @@ out=$(printf '{"rate_limits":{"five_hour":{"used_percentage":41}}}' | ./claude-u
 check "tanpa resets_at tidak error" "$out" "5h 41%"
 out=$(printf '{"model":{}}' | CLAUDE_USAGE_FILE="$T/none.json" ./claude-usage-statusline.sh)
 check "tanpa rate_limits -> kosong" "$out" ""
+# --- model dan effort
+rm -f "$CLAUDE_USAGE_FILE"
+out=$(printf '{"model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"effort":{"level":"medium"},"rate_limits":{"five_hour":{"used_percentage":41,"resets_at":4102444800},"seven_day":{"used_percentage":21,"resets_at":4103049600}}}' | TZ=Asia/Jakarta ./claude-usage-statusline.sh)
+check "model + effort + limit" "$out" "Opus 5.5 · medium · 5h 41% reset Jan 01 07:00 · 7d 21% reset Jan 08 07:00"
+out=$(printf '{"model":{"display_name":"Sonnet 5.5"},"effort":{"level":"high"}}' | CLAUDE_USAGE_FILE="$T/none2.json" ./claude-usage-statusline.sh)
+check "model + effort tanpa rate_limits" "$out" "Sonnet 5.5 · high"
+out=$(printf '{"model":{"display_name":"Haiku 5.5"}}' | CLAUDE_USAGE_FILE="$T/none3.json" ./claude-usage-statusline.sh)
+check "model tanpa effort" "$out" "Haiku 5.5"
+out=$(printf '{"effort":{"level":"low"},"rate_limits":{"five_hour":{"used_percentage":9}}}' | CLAUDE_USAGE_FILE="$T/none4.json" ./claude-usage-statusline.sh)
+check "effort tanpa model" "$out" "low · 5h 9%"
 echo "$((n-fail))/$n lulus"; rm -rf "$T"; exit $fail

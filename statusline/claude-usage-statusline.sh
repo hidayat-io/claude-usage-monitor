@@ -28,16 +28,22 @@ if [ "$new" != "null" ]; then
   fi
 fi
 
-# Tampilan di status line: "5h 41% reset 10:30 · 7d 21% reset Dec 10 15:00" (jam lokal 24 jam; tanggal hanya kalau bukan hari ini).
+# Model dan effort sesi INI (tiap sesi Claude Code mengirim miliknya sendiri): "Opus 5.5 · medium".
+info=$(printf '%s' "$input" | jq -r '[.model.display_name // empty, .effort.level // empty] | join(" · ")' 2>/dev/null)
+
+# Tampilan di status line: "Opus 5.5 · medium · 5h 41% reset 10:30 · 7d 21% reset Dec 10 15:00" (jam lokal 24 jam; tanggal hanya kalau bukan hari ini).
 # Diambil dari data hasil merge supaya sama dengan yang dilihat app; kalau belum ada, dari data sesi ini.
 show="${merged:-$new}"
 [ -z "$show" ] && show=null
-printf '%s' "$show" | jq -r '
+limits=$(printf '%s' "$show" | jq -r '
   def when: if . == null then "" else
     ((strflocaltime("%Y%m%d")) as $d | (now | strflocaltime("%Y%m%d")) as $t
      | " reset " + (if $d == $t then strflocaltime("%H:%M") else strflocaltime("%b %d %H:%M") end)) end;
   if . == null then empty else
     [ (.five_hour // empty | select(.used_percentage != null) | "5h \(.used_percentage | round)%" + (.resets_at | when)),
       (.seven_day // empty | select(.used_percentage != null) | "7d \(.used_percentage | round)%" + (.resets_at | when)) ]
-    | join(" · ") end' 2>/dev/null
+    | join(" · ") end' 2>/dev/null)
+if [ -n "$info" ] && [ -n "$limits" ]; then printf '%s · %s\n' "$info" "$limits"
+elif [ -n "$info" ]; then printf '%s\n' "$info"
+elif [ -n "$limits" ]; then printf '%s\n' "$limits"; fi
 exit 0
