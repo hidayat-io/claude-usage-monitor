@@ -23,6 +23,14 @@ Dua angka besar, tanpa label dan tanpa background. Keduanya adalah persen **terp
 Warna angka: **hijau** di bawah 70%, **kuning** mulai 70%, **merah** mulai 90%.
 Saat data belum ada, ikon menampilkan `--`.
 
+Di Dock sungguhan (angka atas = limit 5 jam, bawah = weekly):
+
+<p align="center">
+  <img src="docs/dock.png" alt="Ikon Claude Usage di Dock macOS menampilkan 47 di atas dan 22 di bawah dengan warna hijau" width="340">
+</p>
+
+Semua kondisi warna, di latar terang dan gelap:
+
 <p align="center">
   <img src="docs/icon-states.png" alt="Ikon Dock di latar terang dan gelap: 43 dan 21 (hijau), 75 dan 60 (kuning), 95 dan 100 (merah)" width="600">
 </p>
