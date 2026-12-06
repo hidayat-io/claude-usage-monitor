@@ -37,7 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var lastCall = Date.distantPast
     var timer: Timer?
     var token: (token: String, expiresAt: Date?)?
+    var tokenReadAt = Date.distantPast
     var lastIconKey = ""
+    var account: String?   // accountUuid pemilik data yang sedang tampil (dari file statusline)
     // Pilihan auto refresh user (detik, 0 = manual saja), disimpan di UserDefaults.
     var baseInterval: TimeInterval = {
         let v = UserDefaults.standard.object(forKey: "refreshInterval") as? Double
@@ -95,6 +97,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let path = NSHomeDirectory() + "/.claude/usage-latest.json"
         guard let data = FileManager.default.contents(atPath: path), let r = Core.parseStatusline(data),
               Date().timeIntervalSince(r.ts) < Core.statuslineFreshness else { return false }
+        if let a = r.account, a != account {
+            // Akun berganti (login ulang): buang semua milik akun lama (kartu, token cache, backoff 429) supaya tidak tercampur.
+            if account != nil { limits = []; token = nil; fails = 0; backoffUntil = .distantPast; lastCall = .distantPast }
+            account = a
+        }
         let names = Set(r.limits.map { $0.name })
         limits = r.limits + limits.filter { !names.contains($0.name) && $0.name != "Current session" && !$0.name.contains("all models") }
         updatedAt = r.ts
@@ -158,7 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // MARK: sumber data
 
     func currentToken() -> String? {
-        if let t = token, (t.expiresAt ?? .distantFuture) > Date().addingTimeInterval(60) { return t.token }
+        if let t = token, (t.expiresAt ?? .distantFuture) > Date().addingTimeInterval(60),
+           Date().timeIntervalSince(tokenReadAt) < 300 { return t.token }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
         p.arguments = ["find-generic-password", "-s", "Claude Code-credentials", "-w"]
@@ -170,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         p.waitUntilExit()
         guard let raw = String(data: data, encoding: .utf8), let t = Core.parseToken(raw) else { return nil }
         token = t
+        tokenReadAt = Date()
         return t.token
     }
 

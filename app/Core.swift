@@ -118,7 +118,7 @@ enum Core {
 
     /// ~/.claude/usage-latest.json (ditulis script statusLine Claude Code) -> kartu limit + waktu data.
     /// nil kalau rate_limits tidak ada (mis. plan yang tidak dikirimi field itu).
-    static func parseStatusline(_ data: Data, tz: TimeZone = .current) -> (limits: [Limit], ts: Date)? {
+    static func parseStatusline(_ data: Data, tz: TimeZone = .current) -> (limits: [Limit], ts: Date, account: String?)? {
         guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let ts = (j["ts"] as? NSNumber)?.doubleValue,
               let rl = j["rate_limits"] as? [String: Any] else { return nil }
@@ -128,6 +128,7 @@ enum Core {
             let resets = (w["resets_at"] as? NSNumber).map { formatReset(Date(timeIntervalSince1970: $0.doubleValue), tz: tz) } ?? ""
             out.append(Limit(name: name, used: min(max(Int(pct.rounded()), 0), 100), resets: resets))
         }
-        return out.isEmpty ? nil : (out, Date(timeIntervalSince1970: ts))
+        let acct = (j["account"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return out.isEmpty ? nil : (out, Date(timeIntervalSince1970: ts), acct)
     }
 }

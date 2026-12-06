@@ -1,9 +1,10 @@
 #!/bin/bash
 # Test merge script statusline. Pakai: ./statusline/test.sh
 cd "$(dirname "$0")" || exit 1
-T=$(mktemp -d); export CLAUDE_USAGE_FILE="$T/u.json"; fail=0; n=0
+T=$(mktemp -d "${TMPDIR:-/tmp}/slt.XXXXXX"); export CLAUDE_USAGE_FILE="$T/u.json"; export CLAUDE_CONFIG_DIR="$T/cfg"; mkdir -p "$T/cfg"; fail=0; n=0
+setacct() { printf '{"oauthAccount":{"accountUuid":"%s"}}' "$1" > "$T/cfg/.claude.json"; }
 FUT=$(( $(date +%s) + 3600 )); FUT2=$(( FUT + 18000 )); WK=$(( FUT + 400000 )); PAST=$(( $(date +%s) - 100 ))
-send() { printf '{"rate_limits":%s}' "$1" | ./claude-usage-statusline.sh >/dev/null; }
+send() { printf '{"session_id":"%s","rate_limits":%s}' "${2:-s1}" "$1" | ./claude-usage-statusline.sh >/dev/null; }
 get()  { jq -r "$1" "$CLAUDE_USAGE_FILE" 2>/dev/null; }
 check() { n=$((n+1)); if [ "$2" != "$3" ]; then fail=$((fail+1)); echo "GAGAL: $1 (dapat '$2', harusnya '$3')"; fi; }
 
@@ -37,6 +38,42 @@ out=$(printf '{"rate_limits":{"five_hour":{"used_percentage":41}}}' | ./claude-u
 check "tanpa resets_at tidak error" "$out" "5h 41%"
 out=$(printf '{"model":{}}' | CLAUDE_USAGE_FILE="$T/none.json" ./claude-usage-statusline.sh)
 check "tanpa rate_limits -> kosong" "$out" ""
+# --- ganti akun: data akun lama tidak boleh menang
+rm -f "$CLAUDE_USAGE_FILE"; setacct AAAA
+send "{\"five_hour\":{\"used_percentage\":10,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":100,\"resets_at\":$(( WK + 100000 ))}}"
+check "akun A: weekly 100% tersimpan" "$(get .rate_limits.seven_day.used_percentage)" "100"
+check "akun A: penanda akun tersimpan" "$(get .account)" "AAAA"
+send "{\"five_hour\":{\"used_percentage\":9,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":100,\"resets_at\":$(( WK + 100000 ))}}"
+check "akun A: merge tetap jalan (sesi idle tidak menimpa)" "$(get .rate_limits.five_hour.used_percentage)" "10"
+setacct BBBB
+send "{\"five_hour\":{\"used_percentage\":2,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":0,\"resets_at\":$WK}}"
+check "ganti ke akun B: weekly 100% milik A dibuang" "$(get .rate_limits.seven_day.used_percentage)" "0"
+check "ganti ke akun B: 5h ikut akun B" "$(get .rate_limits.five_hour.used_percentage)" "2"
+check "ganti ke akun B: penanda akun ikut B" "$(get .account)" "BBBB"
+# file dari versi lama (tanpa penanda akun) tidak dipercaya kalau akun sekarang diketahui
+printf '{"ts":1,"rate_limits":{"seven_day":{"used_percentage":100,"resets_at":%s}}}' "$(( WK + 100000 ))" > "$CLAUDE_USAGE_FILE"
+send "{\"seven_day\":{\"used_percentage\":0,\"resets_at\":$WK}}"
+check "file lama tanpa penanda akun dibuang" "$(get .rate_limits.seven_day.used_percentage)" "0"
+rm -f "$T/cfg/.claude.json"
+# --- sesi basi: sesi idle mengirim ulang rate_limits lama (mis. milik akun lama) tidak boleh menimpa data segar
+rm -f "$CLAUDE_USAGE_FILE" "$CLAUDE_USAGE_FILE.seen"; setacct AAAA
+OLD7="{\"five_hour\":{\"used_percentage\":5,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":100,\"resets_at\":$(( WK + 100000 ))}}"
+NEW7="{\"five_hour\":{\"used_percentage\":2,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":0,\"resets_at\":$WK}}"
+send "$NEW7" fresh1
+check "sesi segar menulis weekly 0%" "$(get .rate_limits.seven_day.used_percentage)" "0"
+send "$OLD7" stale1
+check "sesi basi pertama kali terlihat: konflik window ditolak" "$(get .rate_limits.seven_day.used_percentage)" "0"
+send "$OLD7" stale1
+check "sesi basi mengirim ulang data sama: diabaikan" "$(get .rate_limits.seven_day.used_percentage)" "0"
+send "$NEW7" fresh1
+check "sesi segar tetap menang" "$(get .rate_limits.seven_day.used_percentage)" "0"
+# nyangkut: file sudah terlanjur berisi data basi; sesi segar yang datanya berubah harus memperbaikinya
+printf '{"ts":1,"account":"AAAA","rate_limits":%s}' "$OLD7" > "$CLAUDE_USAGE_FILE"
+NEW7B="{\"five_hour\":{\"used_percentage\":3,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":0,\"resets_at\":$WK}}"
+send "$NEW7B" fresh1
+check "data basi yang terlanjur nyangkut dikoreksi oleh sesi segar" "$(get .rate_limits.seven_day.used_percentage)" "0"
+check "reset weekly ikut data segar" "$(get .rate_limits.seven_day.resets_at)" "$WK"
+rm -f "$T/cfg/.claude.json"
 # --- model dan effort
 rm -f "$CLAUDE_USAGE_FILE"
 out=$(printf '{"model":{"id":"claude-opus-5-5","display_name":"Opus 5.5"},"effort":{"level":"medium"},"rate_limits":{"five_hour":{"used_percentage":41,"resets_at":4102444800},"seven_day":{"used_percentage":21,"resets_at":4103049600}}}' | TZ=Asia/Jakarta ./claude-usage-statusline.sh)
