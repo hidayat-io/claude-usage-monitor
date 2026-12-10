@@ -258,6 +258,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     // Dua angka besar tanpa label/%/background: atas = limit 5 jam, bawah = weekly (persen terpakai).
+    static let outlineWidth: CGFloat = 16
+
     static func makeIcon(session: Int?, week: Int?) -> NSImage {
         return NSImage(size: NSSize(width: 512, height: 512), flipped: false) { _ in
             let ctx = NSGraphicsContext.current!.cgContext
@@ -271,12 +273,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             func row(_ used: Int?, centerY: CGFloat) {
                 let text = used.map { String($0) } ?? "--"
                 let probe = line(text, 400).1
-                let size = 400 * min(504 / probe.width, 246 / probe.height)
+                let size = 400 * min(480 / probe.width, 232 / probe.height)
                 let (l, b) = line(text, size)
+                let pos = CGPoint(x: 256 - b.midX, y: centerY - b.midY)
+                // Outline gelap + shadow tipis: angka tetap terbaca di atas background apa pun (terang, gelap, merah).
                 ctx.saveGState()
-                ctx.setShadow(offset: CGSize(width: 0, height: -3), blur: 8, color: NSColor(white: 0, alpha: 0.7).cgColor)
+                ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor(white: 0, alpha: 0.6).cgColor)
+                ctx.setTextDrawingMode(.stroke)
+                ctx.setLineJoin(.round)
+                ctx.setLineWidth(outlineWidth)
+                ctx.setStrokeColor(NSColor(white: 0.04, alpha: 0.92).cgColor)
+                ctx.textPosition = pos
+                CTLineDraw(l, ctx)
+                ctx.restoreGState()
+                ctx.saveGState()
+                ctx.setTextDrawingMode(.fill)
                 ctx.setFillColor(tint(used).cgColor)
-                ctx.textPosition = CGPoint(x: 256 - b.midX, y: centerY - b.midY)
+                ctx.textPosition = pos
                 CTLineDraw(l, ctx)
                 ctx.restoreGState()
             }
