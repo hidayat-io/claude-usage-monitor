@@ -8,13 +8,21 @@ enum APIResult { case ok([Limit]), rate(TimeInterval), unauthorized, fail(String
 final class BarView: NSView {
     var used = 0 { didSet { needsDisplay = true } }
     var fill = NSColor.systemGreen
+    var elapsed: Double? { didSet { needsDisplay = true } }   // 0...1, posisi garis "sekarang" di window; nil = tanpa garis
     override func draw(_ dirtyRect: NSRect) {
+        let barRect = bounds.insetBy(dx: 0, dy: 3)      // ruang 3 pt atas-bawah supaya garis penanda menonjol keluar dari bar
         NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        NSBezierPath(rect: barRect).fill()
         fill.setFill()
-        var f = bounds
-        f.size.width = bounds.width * CGFloat(min(max(used, 0), 100)) / 100
-        NSBezierPath(roundedRect: f, xRadius: 5, yRadius: 5).fill()
+        var f = barRect
+        f.size.width = barRect.width * CGFloat(min(max(used, 0), 100)) / 100
+        NSBezierPath(rect: f).fill()
+        if let e = elapsed {
+            // satu garis tipis, warna label (hitam di light mode, putih di dark mode), lebih tinggi dari bar
+            let x = min(max(bounds.width * CGFloat(e), 1), bounds.width - 1)
+            NSColor.labelColor.setFill()
+            NSBezierPath(rect: NSRect(x: x - 1, y: 0, width: 2, height: bounds.height)).fill()
+        }
     }
 }
 
@@ -35,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var fails = 0
     var backoffUntil = Date.distantPast
     var lastCall = Date.distantPast
+    var lastCalib = Date.distantPast       // kapan terakhir angka statusline dicocokkan ke API resmi
+    var lastAPIData: Data?                  // respons mentah API terakhir (untuk kalibrasi file statusline)
     var timer: Timer?
     var token: (token: String, expiresAt: Date?)?
     var tokenReadAt = Date.distantPast
@@ -114,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func refresh(manual: Bool) {
         if loading { return }
         if loadStatusline() {                      // data segar dari Claude Code: tidak perlu menyentuh API
+            calibrateIfDue()
             if baseInterval == 0 { timer?.invalidate(); timer = nil } else { schedule(baseInterval) }
             return
         }
@@ -127,6 +138,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         lastCall = now
         render()
         fetchAPI { [weak self] res in DispatchQueue.main.async { self?.handle(res) } }
+    }
+
+    /// Statusline tidak tahu akun pemilik sebuah sesi, jadi sesi lama (akun lain) bisa mencemari angka.
+    /// Tiap 10 menit satu panggilan API resmi dipakai sebagai kebenaran: ditampilkan dan ditulis balik ke file statusline.
+    func calibrateIfDue() {
+        let now = Date()
+        guard !loading, now >= backoffUntil, now.timeIntervalSince(lastCalib) > Core.calibInterval else { return }
+        lastCalib = now
+        fetchAPI { [weak self] res in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch res {
+                case .ok(let l):
+                    if let raw = self.lastAPIData, let json = Core.calibrationJSON(raw, account: self.account, now: Date()) {
+                        try? json.write(to: URL(fileURLWithPath: NSHomeDirectory() + "/.claude/usage-latest.json"), options: .atomic)
+                    }
+                    let names = Set(l.map { $0.name })
+                    self.limits = l + self.limits.filter { !names.contains($0.name) && $0.name != "Current session" && !$0.name.contains("all models") }
+                    self.updatedAt = Date(); self.error = nil
+                    self.updateIcon(); self.render()
+                case .rate(let ra):
+                    self.backoffUntil = Date().addingTimeInterval(max(ra, 120))
+                default: break
+                }
+            }
+        }
     }
 
     func handle(_ res: APIResult) {
@@ -198,6 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             guard let data = data else { return done(.fail("API: \(err?.localizedDescription ?? "respons kosong")")) }
             let l = Core.parseAPI(data)
+            self.lastAPIData = data
             done(l.isEmpty ? .fail("respons API tanpa data limit") : .ok(l))
         }.resume()
     }
@@ -263,38 +301,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static func makeIcon(session: Int?, week: Int?) -> NSImage {
         return NSImage(size: NSSize(width: 512, height: 512), flipped: false) { _ in
             let ctx = NSGraphicsContext.current!.cgContext
-            func line(_ text: String, _ size: CGFloat) -> (CTLine, CGRect) {
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: NSFont.systemFont(ofSize: size, weight: .black),
-                    NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true]
-                let l = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
-                return (l, CTLineGetBoundsWithOptions(l, .useGlyphPathBounds))
-            }
+            // Tile kotak siku (tanpa rounded) gelap bergradasi, jadi ikon tidak bergantung pada background Dock.
+            let tile = NSBezierPath(rect: NSRect(x: 8, y: 8, width: 496, height: 496))
+            NSGraphicsContext.saveGraphicsState()
+            tile.addClip()
+            NSGradient(starting: NSColor(red: 0.20, green: 0.17, blue: 0.36, alpha: 1),
+                       ending: NSColor(red: 0.06, green: 0.06, blue: 0.13, alpha: 1))!.draw(in: tile.bounds, angle: -90)
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor(white: 1, alpha: 0.14).setStroke()
+            tile.lineWidth = 3
+            tile.stroke()
+            // Angka balok siku, warna solid sesuai tint (tanpa segmen samar dan tanpa glow).
             func row(_ used: Int?, centerY: CGFloat) {
                 let text = used.map { String($0) } ?? "--"
-                let probe = line(text, 400).1
-                let size = 400 * min(480 / probe.width, 232 / probe.height)
-                let (l, b) = line(text, size)
-                let pos = CGPoint(x: 256 - b.midX, y: centerY - b.midY)
-                // Outline gelap + shadow tipis: angka tetap terbaca di atas background apa pun (terang, gelap, merah).
-                ctx.saveGState()
-                ctx.setShadow(offset: CGSize(width: 0, height: -4), blur: 10, color: NSColor(white: 0, alpha: 0.6).cgColor)
-                ctx.setTextDrawingMode(.stroke)
-                ctx.setLineJoin(.round)
-                ctx.setLineWidth(outlineWidth)
-                ctx.setStrokeColor(NSColor(white: 0.04, alpha: 0.92).cgColor)
-                ctx.textPosition = pos
-                CTLineDraw(l, ctx)
-                ctx.restoreGState()
-                ctx.saveGState()
-                ctx.setTextDrawingMode(.fill)
+                let (unit, uw) = Core.blockGlyphRects(text)
+                guard uw > 0 else { return }
+                // Isi tile selebar mungkin: tinggi 210 per baris, lebar boleh melar sampai 1,3x supaya angka dua digit tetap besar.
+                let sy: CGFloat = 210
+                let sx = min(440 / uw, sy * 1.3)
+                let ox = 256 - uw * sx / 2, oy = centerY - sy / 2
+                func place(_ r: CGRect) -> CGRect {
+                    CGRect(x: ox + r.minX * sx, y: oy + r.minY * sy, width: r.width * sx, height: r.height * sy)
+                }
                 ctx.setFillColor(tint(used).cgColor)
-                ctx.textPosition = pos
-                CTLineDraw(l, ctx)
-                ctx.restoreGState()
+                for r in unit { ctx.fill(place(r)) }
             }
-            row(session, centerY: 384)
-            row(week, centerY: 128)
+            row(session, centerY: 371)
+            row(week, centerY: 141)
             return true
         }
     }
@@ -366,20 +399,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         box.layer?.backgroundColor = NSColor.quaternaryLabelColor.withAlphaComponent(0.10).cgColor
         box.layer?.cornerRadius = 10
         let name = NSTextField(labelWithString: Self.title(l.name))
-        name.font = .systemFont(ofSize: 13, weight: .semibold)
+        name.font = .monospacedSystemFont(ofSize: 13, weight: .semibold)
         let val = NSTextField(labelWithString: "\(l.used)% terpakai · \(l.left)% sisa")
-        val.font = .monospacedDigitSystemFont(ofSize: 17, weight: .bold)
+        val.font = .monospacedSystemFont(ofSize: 16, weight: .bold)
         val.textColor = tint
         let bar = BarView()
         bar.used = l.used
         bar.fill = tint
+        bar.elapsed = Core.elapsedFraction(resetsAt: l.resetsAt, window: l.window, now: Date())
         bar.translatesAutoresizingMaskIntoConstraints = false
-        bar.heightAnchor.constraint(equalToConstant: 10).isActive = true
+        bar.heightAnchor.constraint(equalToConstant: 20).isActive = true
         bar.widthAnchor.constraint(equalToConstant: 344).isActive = true
-        let rs = NSTextField(labelWithString: l.resets.isEmpty ? "" : "Reset \(l.resets)")
-        rs.font = .systemFont(ofSize: 11.5)
+        var rsText = l.resets.isEmpty ? "" : "Reset \(l.resets)"
+        if let at = l.resetsAt, bar.elapsed != nil { rsText += " · sisa \(Core.remainingText(at, now: Date()))" }
+        let rs = NSTextField(labelWithString: rsText)
+        rs.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         rs.textColor = .secondaryLabelColor
-        [name, val, bar, rs].forEach { box.addArrangedSubview($0) }
+        var views: [NSView] = [name, val, bar, rs]
+        if let pace = Core.paceInfo(used: l.used, resetsAt: l.resetsAt, window: l.window, now: Date(), tz: .current) {
+            let pl = NSTextField(wrappingLabelWithString: pace.text)
+            pl.font = .monospacedSystemFont(ofSize: 11, weight: pace.over ? .bold : .regular)
+            pl.textColor = pace.over ? .systemOrange : .secondaryLabelColor
+            pl.preferredMaxLayoutWidth = 344
+            views.append(pl)
+        }
+        views.forEach { box.addArrangedSubview($0) }
         box.translatesAutoresizingMaskIntoConstraints = false
         box.widthAnchor.constraint(equalToConstant: 368).isActive = true
         return box
