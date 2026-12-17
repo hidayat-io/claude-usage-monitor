@@ -84,4 +84,11 @@ out=$(printf '{"model":{"display_name":"Haiku 5.5"}}' | CLAUDE_USAGE_FILE="$T/no
 check "model tanpa effort" "$out" "Haiku 5.5"
 out=$(printf '{"effort":{"level":"low"},"rate_limits":{"five_hour":{"used_percentage":9}}}' | CLAUDE_USAGE_FILE="$T/none4.json" ./claude-usage-statusline.sh)
 check "effort tanpa model" "$out" "low · 5h 9%"
+# --- sesi yang belum dikenal (mis. milik akun lain, window sama) tidak boleh menaikkan angka; hanya sesi yang terlihat berubah (aktif)
+rm -f "$CLAUDE_USAGE_FILE" "$CLAUDE_USAGE_FILE.seen"
+send "{\"five_hour\":{\"used_percentage\":9,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":1,\"resets_at\":$WK}}" aktif
+send "{\"five_hour\":{\"used_percentage\":9,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":41,\"resets_at\":$WK}}" asing
+check "sesi asing (belum dikenal) tidak menaikkan 7d window sama" "$(get .rate_limits.seven_day.used_percentage)" "1"
+send "{\"five_hour\":{\"used_percentage\":10,\"resets_at\":$FUT},\"seven_day\":{\"used_percentage\":2,\"resets_at\":$WK}}" aktif
+check "sesi aktif (angka berubah) boleh menaikkan 7d" "$(get .rate_limits.seven_day.used_percentage)" "2"
 echo "$((n-fail))/$n lulus"; rm -rf "$T"; exit $fail

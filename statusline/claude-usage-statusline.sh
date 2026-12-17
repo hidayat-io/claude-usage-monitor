@@ -33,7 +33,7 @@ res=$(jq -nr --arg inp "$input" --arg oldraw "$oldraw" --arg seenraw "$seenraw" 
   def live($x): if $x == null then null elif ($x.resets_at // 9999999999) > now then $x else null end;
   def pick($a; $b; $fresh):
     if $a == null then $b elif $b == null then $a
-    elif ($a.resets_at // 0) == ($b.resets_at // 0) then (if ($a.used_percentage // 0) >= ($b.used_percentage // 0) then $a else $b end)
+    elif ($a.resets_at // 0) == ($b.resets_at // 0) then (if $fresh and ($a.used_percentage // 0) >= ($b.used_percentage // 0) then $a else $b end)
     elif $fresh or (($b.resets_at // 0) <= now) then $a else $b end;
   def when: if . == null then "" else
     ((strflocaltime("%Y%m%d")) as $d | (now | strflocaltime("%Y%m%d")) as $t
