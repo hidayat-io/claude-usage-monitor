@@ -81,7 +81,7 @@ enum Core {
         if gap > 60 {
             return ("Jatah terpakai setara \(clock) · istirahat \(remainingText(at, now: now)) biar garis normal", true)
         }
-        return ("Jatah terpakai setara \(clock) · aman, hemat \(remainingText(now.addingTimeInterval(-gap), now: now))", false)
+        return ("Aman · pemakaian masih di kiri garis, selisih \(remainingText(now.addingTimeInterval(-gap), now: now))", false)
     }
 
     /// Sisa waktu sampai reset: "2h 37m", "1d 4h", "<1m".

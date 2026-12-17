@@ -295,8 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSApp.applicationIconImage = Self.makeIcon(session: s, week: w)
     }
 
-    // Dua angka besar tanpa label/%/background: atas = limit 5 jam, bawah = weekly (persen terpakai).
-    static let outlineWidth: CGFloat = 16
+    // Dua angka besar tanpa label/%: atas = limit 5 jam, bawah = weekly (persen terpakai), di atas tile kotak gelap.
 
     static func makeIcon(session: Int?, week: Int?) -> NSImage {
         return NSImage(size: NSSize(width: 512, height: 512), flipped: false) { _ in
