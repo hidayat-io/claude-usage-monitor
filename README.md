@@ -8,12 +8,12 @@ Mau lihat detail? Klik ikonnya, window detail langsung muncul.
 > yang tidak didokumentasikan (lihat [Keterbatasan](#keterbatasan)), jadi bisa berhenti bekerja kapan saja.
 
 <p align="center">
-  <img src="docs/window.png" alt="Window detail Claude Usage: kartu Session 5 jam dan Weekly all models dengan progress bar dan jam reset" width="400">
+  <img src="docs/window.png" alt="Window detail Claude Usage: kartu Session 5 jam dan Weekly dengan bar kotak siku, garis hitam penanda waktu, jam reset, dan info pace" width="400">
 </p>
 
 ## Tampilan ikon
 
-Dua angka besar, tanpa label dan tanpa background. Keduanya adalah persen **terpakai**:
+Dua angka besar kotak siku (gaya 7-segmen) di atas tile gelap, tanpa label. Keduanya adalah persen **terpakai**:
 
 | Posisi | Arti |
 |---|---|
@@ -26,7 +26,7 @@ Saat data belum ada, ikon menampilkan `--`.
 Di Dock sungguhan (angka atas = limit 5 jam, bawah = weekly):
 
 <p align="center">
-  <img src="docs/dock.png" alt="Ikon Claude Usage di Dock macOS menampilkan 47 di atas dan 22 di bawah dengan warna hijau" width="340">
+  <img src="docs/dock.png" alt="Ikon Claude Usage di Dock macOS menampilkan 27 di atas (hijau) dan 89 di bawah (kuning)" width="340">
 </p>
 
 Semua kondisi warna, di latar terang dan gelap:
@@ -38,7 +38,9 @@ Semua kondisi warna, di latar terang dan gelap:
 ## Window detail
 
 Klik ikon di Dock. Isinya satu kartu per limit (session, weekly all models, dan weekly per model kalau ada):
-persen terpakai dan sisa, progress bar, jam reset (24 jam, zona waktu lokal), plus tombol **Refresh sekarang** (⌘R).
+persen terpakai dan sisa, bar kotak siku, jam reset (24 jam, zona waktu lokal) plus sisa waktunya, plus tombol **Refresh sekarang** (⌘R).
+
+Di tiap bar ada **garis hitam tipis = posisi waktu sekarang** di dalam window (5 jam / 7 hari). Kalau ujung fill ada di kiri garis, kamu aman. Kalau fill sudah melewati garis, baris oranye di bawahnya bilang pemakaianmu setara jam berapa dan berapa lama harus istirahat supaya garis menyusul.
 Window dibuat saat dibuka dan dibuang saat ditutup.
 Menutup window tidak mematikan app. Untuk keluar: ⌘Q.
 
