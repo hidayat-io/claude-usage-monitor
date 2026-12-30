@@ -23,6 +23,10 @@ Dua angka besar kotak siku (gaya 7-segmen) di atas tile gelap, tanpa label. Kedu
 Warna angka: **hijau** di bawah 70%, **kuning** mulai 70%, **merah** mulai 90%.
 Saat data belum ada, ikon menampilkan `--`.
 
+Kotak kecil di pojok kanan ikon membandingkan pemakaian dengan garis waktu di bar (kanan atas = limit 5 jam, kanan bawah = weekly):
+**kuning** = mendekati garis (pemakaian sudah 80% dari posisi garis), **merah** = sudah melewati garis, tidak ada kotak = aman.
+Default-nya hanya limit 5 jam. Ganti lewat **Indicator di ikon** di window detail: 5 jam saja, weekly saja, atau 5 jam dan weekly.
+
 Di Dock sungguhan (angka atas = limit 5 jam, bawah = weekly):
 
 <p align="center">

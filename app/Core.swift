@@ -12,6 +12,23 @@ struct Limit: Equatable {
     var left: Int { 100 - used }
 }
 
+/// Posisi pemakaian terhadap garis waktu, untuk indicator di ikon Dock.
+enum PaceLevel: String { case ok, near, over }
+
+/// Limit mana yang diberi indicator pace di ikon Dock (pilihan user).
+enum PaceTarget: String, CaseIterable {
+    case session, week, both
+    var label: String {
+        switch self {
+        case .session: return "5 jam saja"
+        case .week: return "Weekly saja"
+        case .both: return "5 jam dan weekly"
+        }
+    }
+    var includesSession: Bool { self != .week }
+    var includesWeek: Bool { self != .session }
+}
+
 enum FetchKind { case api, cli, rate }
 
 enum Core {
@@ -82,6 +99,26 @@ enum Core {
             return ("Jatah terpakai setara \(clock) · istirahat \(remainingText(at, now: now)) biar garis normal", true)
         }
         return ("Aman · pemakaian masih di kiri garis, selisih \(remainingText(now.addingTimeInterval(-gap), now: now))", false)
+    }
+
+    static let nearPaceRatio = 0.8   // pemakaian >= 80% dari posisi garis = "mendekati"
+
+    /// over = fill melewati garis (toleransi 1 menit, sama dengan paceInfo), near = sudah >= 80% posisi garis.
+    /// Data tanpa waktu reset, window yang sudah reset, atau pemakaian 0 -> ok (tanpa indicator).
+    static func paceLevel(used: Int, resetsAt: Date?, window: TimeInterval, now: Date) -> PaceLevel {
+        guard let r = resetsAt, window > 0, used > 0, r > now else { return .ok }
+        let elapsed = window - r.timeIntervalSince(now)
+        let usedTime = window * Double(min(used, 100)) / 100
+        if usedTime - elapsed > 60 { return .over }
+        return usedTime >= elapsed * nearPaceRatio ? .near : .ok
+    }
+
+    /// Level indicator ikon untuk kedua limit sesuai pilihan user; limit yang tidak dipilih selalu ok.
+    static func iconPace(session: Limit?, week: Limit?, target: PaceTarget, now: Date) -> (session: PaceLevel, week: PaceLevel) {
+        func level(_ l: Limit?) -> PaceLevel {
+            l.map { paceLevel(used: $0.used, resetsAt: $0.resetsAt, window: $0.window, now: now) } ?? .ok
+        }
+        return (target.includesSession ? level(session) : .ok, target.includesWeek ? level(week) : .ok)
     }
 
     /// Sisa waktu sampai reset: "2h 37m", "1d 4h", "<1m".

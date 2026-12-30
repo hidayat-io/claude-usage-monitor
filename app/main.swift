@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var lastCalib = Date.distantPast       // kapan terakhir angka statusline dicocokkan ke API resmi
     var lastAPIData: Data?                  // respons mentah API terakhir (untuk kalibrasi file statusline)
     var timer: Timer?
+    var paceTimer: Timer?                   // garis waktu terus bergerak walau angka tidak berubah
     var token: (token: String, expiresAt: Date?)?
     var tokenReadAt = Date.distantPast
     var lastIconKey = ""
@@ -56,6 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return v ?? Core.interval
     }()
     var intervalPopup = NSPopUpButton()
+    // Limit yang diberi indicator pace di ikon, disimpan di UserDefaults.
+    var paceTarget = PaceTarget(rawValue: UserDefaults.standard.string(forKey: "paceTarget") ?? "") ?? .session
+    var pacePopup = NSPopUpButton()
 
     // UI (dibuat saat window dibuka, dibuang saat ditutup)
     var window: NSWindow?
@@ -76,6 +80,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 DispatchQueue.main.async { _ = me.loadStatusline() }
             }, "local.claude-usage.update" as CFString, nil, .deliverImmediately)
         updateIcon()
+        let pt = Timer(timeInterval: 60, repeats: true) { [weak self] _ in self?.updateIcon() }
+        pt.tolerance = 10
+        RunLoop.main.add(pt, forMode: .common)
+        paceTimer = pt
         refresh(manual: false)
         // Bangun dari tidur: tunggu jaringan naik sebentar lalu refresh.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -287,17 +295,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func updateIcon() {
-        let s = limits.first { $0.name == "Current session" }?.used
-        let w = limits.first { $0.name.contains("all models") }?.used
-        let key = "\(s ?? -1)/\(w ?? -1)"
-        if key == lastIconKey { return }     // gambar ulang hanya kalau angka berubah
+        let sl = limits.first { $0.name == "Current session" }
+        let wl = limits.first { $0.name.contains("all models") }
+        let s = sl?.used, w = wl?.used
+        let pace = Core.iconPace(session: sl, week: wl, target: paceTarget, now: Date())
+        let key = "\(s ?? -1)/\(w ?? -1)/\(pace.session.rawValue)/\(pace.week.rawValue)"
+        if key == lastIconKey { return }     // gambar ulang hanya kalau angka atau indicator berubah
         lastIconKey = key
-        NSApp.applicationIconImage = Self.makeIcon(session: s, week: w)
+        NSApp.applicationIconImage = Self.makeIcon(session: s, week: w, sessionPace: pace.session, weekPace: pace.week)
     }
 
     // Dua angka besar tanpa label/%: atas = limit 5 jam, bawah = weekly (persen terpakai), di atas tile kotak gelap.
 
-    static func makeIcon(session: Int?, week: Int?) -> NSImage {
+    static func makeIcon(session: Int?, week: Int?, sessionPace: PaceLevel, weekPace: PaceLevel) -> NSImage {
         return NSImage(size: NSSize(width: 512, height: 512), flipped: false) { _ in
             let ctx = NSGraphicsContext.current!.cgContext
             // Tile kotak siku (tanpa rounded) gelap bergradasi, jadi ikon tidak bergantung pada background Dock.
@@ -327,6 +337,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             row(session, centerY: 371)
             row(week, centerY: 141)
+            // Indicator pace di pojok kanan, sejajar angkanya: kuning = mendekati garis waktu, merah = melewati.
+            func mark(_ pace: PaceLevel, y: CGFloat) {
+                guard pace != .ok else { return }
+                let mark = CGRect(x: 436, y: y, width: 68, height: 68)
+                ctx.setFillColor(NSColor(red: 0.06, green: 0.06, blue: 0.13, alpha: 1).cgColor)
+                ctx.fill(mark.insetBy(dx: -10, dy: -10).intersection(tile.bounds))   // pemisah gelap dari angka
+                ctx.setFillColor(tint(pace == .over ? 90 : 70).cgColor)
+                ctx.fill(mark)
+            }
+            mark(sessionPace, y: 436)
+            mark(weekPace, y: 8)
             return true
         }
     }
@@ -381,7 +402,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let optRow = NSStackView(views: [optLabel, intervalPopup])
         optRow.orientation = .horizontal
         optRow.spacing = 8
-        [statusLabel, errorLabel, cardsStack, refreshButton, optRow].forEach { root.addArrangedSubview($0) }
+        let paceLabel = NSTextField(labelWithString: "Indicator di ikon:")
+        paceLabel.textColor = .secondaryLabelColor
+        pacePopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        pacePopup.addItems(withTitles: PaceTarget.allCases.map { $0.label })
+        pacePopup.selectItem(at: PaceTarget.allCases.firstIndex(of: paceTarget) ?? 0)
+        pacePopup.target = self
+        pacePopup.action = #selector(paceTargetChanged)
+        let paceRow = NSStackView(views: [paceLabel, pacePopup])
+        paceRow.orientation = .horizontal
+        paceRow.spacing = 8
+        [statusLabel, errorLabel, cardsStack, refreshButton, optRow, paceRow].forEach { root.addArrangedSubview($0) }
         w.contentView = root
         w.center()
         window = w
@@ -455,6 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if loading { return }                       // siklus yang sedang jalan akan menjadwalkan sendiri
         if secs == 0 { timer?.invalidate(); timer = nil }
         else if Date() >= backoffUntil { schedule(secs) }   // masa backoff 429 tidak dipotong
+    }
+
+    @objc func paceTargetChanged() {
+        paceTarget = PaceTarget.allCases[pacePopup.indexOfSelectedItem]
+        UserDefaults.standard.set(paceTarget.rawValue, forKey: "paceTarget")
+        updateIcon()
     }
 
     func buildMenu() {

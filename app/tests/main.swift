@@ -150,5 +150,30 @@ check(Core.paceInfo(used: 50, resetsAt: nil, window: 18000, now: pNow, tz: jkt) 
 let pNext = Core.paceInfo(used: 100, resetsAt: pReset, window: Core.weekWindow, now: pNow, tz: jkt)
 check(pNext?.over == true && pNext?.text.contains("15:00") == true, "100% weekly = jam reset: \(pNext?.text ?? "nil")")
 
+// --- indicator pace di ikon (window 10:00-15:00, sekarang 12:00 -> garis di 40%)
+func pl(_ used: Int, _ now: Date = pNow) -> PaceLevel {
+    Core.paceLevel(used: used, resetsAt: pReset, window: Core.sessionWindow, now: now)
+}
+check(pl(31) == .ok, "31% di bawah 80% garis -> ok")
+check(pl(32) == .near && pl(40) == .near, "32% s/d pas garis -> near")
+check(pl(41) == .over && pl(100) == .over, "lewat garis -> over")
+check(pl(41, pNow.addingTimeInterval(600)) == .near, "angka sama, 10 menit kemudian -> turun ke near")
+check(pl(41, pNow.addingTimeInterval(3600)) == .ok, "angka sama, 1 jam kemudian -> ok")
+check(pl(0, pReset.addingTimeInterval(-18000)) == .ok, "awal window, pemakaian 0 -> ok")
+check(pl(90, pReset) == .ok, "window sudah reset -> ok")
+check(Core.paceLevel(used: 90, resetsAt: nil, window: 18000, now: pNow) == .ok, "tanpa resetsAt -> ok")
+
+// --- pilihan limit yang diberi indicator
+let lS = Limit(name: "Current session", used: 90, resets: "", resetsAt: pReset, window: Core.sessionWindow)
+let lW = Limit(name: "Current week (all models)", used: 85, resets: "", resetsAt: pReset, window: Core.weekWindow)
+func ip(_ t: PaceTarget) -> [PaceLevel] {
+    let p = Core.iconPace(session: lS, week: lW, target: t, now: pNow); return [p.session, p.week]
+}
+check(ip(.session) == [.over, .ok], "5 jam saja: \(ip(.session))")
+check(ip(.week) == [.ok, .near], "weekly saja: \(ip(.week))")
+check(ip(.both) == [.over, .near], "dua-duanya: \(ip(.both))")
+let ipNil = Core.iconPace(session: nil, week: nil, target: .both, now: pNow)
+check(ipNil.session == .ok && ipNil.week == .ok, "belum ada data -> ok")
+
 print("\(total - failed)/\(total) lulus")
 exit(failed == 0 ? 0 : 1)
